@@ -150,6 +150,21 @@ int main(int argc, char **argv)
     CHECK(wait_done(&c3) == SYNC_AUTH_FAILED);
     phone_close(&c3);
 
+    SDL_Log("phone A deletes the account: A keeps its documents, B's session ends");
+    Folder keep = {0};
+    SDL_strlcpy(keep.file_number, "F-7", sizeof keep.file_number);
+    CHECK(db_folder_save(a.db, &keep));
+    CHECK(sync_run_now(a.sync) == SYNC_OK);
+    sync_delete_account(a.sync);
+    CHECK(wait_done(&a) == SYNC_SIGNED_OUT);
+    char tok[16] = "x";
+    db_meta_get(a.db, "token", tok, sizeof tok);
+    CHECK(tok[0] == '\0');
+    CHECK(db_folder_get(a.db, "F-7", &got));
+    db_sync_counts(a.db, &c);
+    CHECK(c.pending_rows > 0); /* would upload to a new account */
+    CHECK(sync_run_now(b.sync) == SYNC_AUTH_FAILED);
+
     phone_close(&a);
     phone_close(&b);
     SDL_Log("%s (%d failures)", failures ? "FAILED" : "OK", failures);

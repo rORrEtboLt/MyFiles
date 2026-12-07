@@ -236,3 +236,32 @@ test('labels: single label and sheet render QR + human readable number', async (
   assert.equal(sheet.statusCode, 200);
   for (const n of ['B-007', 'B-008', 'B-009']) assert.match(sheet.payload, new RegExp(`>${n}<`));
 });
+
+test('account: delete removes the user, their rows and scans, and invalidates the token', async () => {
+  const h = await register('leaving@example.com');
+  const other = await register('staying@example.com');
+  await push(other, { folders: [folder('F-1')] });
+  await push(h, { folders: [folder('F-3')], documents: [{ id: 'dx', folder_id: 'F-3', created_at: 1, updated_at: 1 }], pages: [{ id: 'px', document_id: 'dx', created_at: 1, updated_at: 1 }] });
+  const up = await server.inject({ method: 'PUT', url: '/api/pages/px/image', headers: { ...h, 'content-type': 'image/jpeg' }, payload: JPEG });
+  assert.equal(up.statusCode, 204, up.payload);
+  const { rows: [{ id: userId }] } = await pool.query('SELECT id FROM users WHERE email = $1', ['leaving@example.com']);
+  await fs.access(path.join(blobDir, userId));
+
+  const noAuth = await server.inject({ method: 'DELETE', url: '/api/account' });
+  assert.equal(noAuth.statusCode, 401);
+
+  const del = await server.inject({ method: 'DELETE', url: '/api/account', headers: h });
+  assert.equal(del.statusCode, 204, del.payload);
+
+  const { rows } = await pool.query(
+    `SELECT (SELECT count(*) FROM folders WHERE user_id = $1) + (SELECT count(*) FROM documents WHERE user_id = $1)
+          + (SELECT count(*) FROM pages WHERE user_id = $1) AS n`, [userId]);
+  assert.equal(Number(rows[0].n), 0);
+  await assert.rejects(fs.access(path.join(blobDir, userId)));
+
+  // The old token no longer works, and the email can register again.
+  assert.equal((await pull(h)).statusCode, 401);
+  await register('leaving@example.com');
+  // Other accounts are untouched.
+  assert.equal((await pull(other)).result.changes.folders.length, 1);
+});

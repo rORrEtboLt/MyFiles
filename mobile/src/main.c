@@ -8,6 +8,7 @@
 #include <SDL3_ttf/SDL_ttf.h>
 
 #include "app.h"
+#include "backup.h"
 
 #define AUTOSYNC_INTERVAL_MS (10 * 60 * 1000)
 
@@ -35,7 +36,7 @@ static void request_redraw(App *app)
 SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
 {
     (void)argc; (void)argv;
-    SDL_SetAppMetadata("MyFiles", "0.1.0", "com.example.myfiles");
+    SDL_SetAppMetadata("MyFiles", MYFILES_VERSION, "com.treantlabs.myfiles");
     SDL_SetHint(SDL_HINT_MAIN_CALLBACK_RATE, "waitevent");
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "SDL_Init: %s", SDL_GetError());
@@ -66,16 +67,18 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
         return SDL_APP_FAILURE;
     }
 
-    char db_path[1200];
-    SDL_snprintf(db_path, sizeof db_path, "%smyfiles.db", app->base_dir);
+    char *db_path = app->db_path;
+    SDL_snprintf(app->db_path, sizeof app->db_path, "%smyfiles.db", app->base_dir);
     app->db = db_open(db_path);
     if (!app->db) return SDL_APP_FAILURE;
 
-    Uint32 first = SDL_RegisterEvents(4);
+    Uint32 first = SDL_RegisterEvents(6);
     app->ev_sync = first;
     app->ev_scan = first + 1;
     app->ev_label = first + 2;
     app->ev_wake = first + 3;
+    app->ev_pick = first + 4;
+    app->ev_backup = first + 5;
 
 #if defined(SDL_PLATFORM_IOS) || defined(SDL_PLATFORM_ANDROID)
     SDL_WindowFlags flags = SDL_WINDOW_FULLSCREEN | SDL_WINDOW_HIGH_PIXEL_DENSITY;
@@ -93,7 +96,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char *argv[])
     SDL_SetRenderVSync(renderer, 1);
     if (!ui_init(&app->ui, window, renderer, platform_font_dir())) return SDL_APP_FAILURE;
 
-    platform_init(window, app->tmp_dir, app->ev_scan, app->ev_label);
+    platform_init(window, app->tmp_dir, app->ev_scan, app->ev_label, app->ev_pick);
     app->sync = sync_create(db_path, app->pages_dir, platform_http, app->ev_sync);
     sync_request(app->sync);
     SDL_AddTimer(AUTOSYNC_INTERVAL_MS, periodic_sync, app);
@@ -113,6 +116,11 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event)
         sync_request(app->sync);
         app->reload = true;
         break;
+    case SDL_EVENT_DROP_FILE:
+        /* A backup opened from Mail, WhatsApp or Files (iOS), or dropped on the window (desktop). */
+        if (event->drop.data && SDL_strstr(event->drop.data, BACKUP_EXTENSION))
+            screens_on_backup_file(app, SDL_strdup(event->drop.data));
+        break;
     case SDL_EVENT_KEY_DOWN:
         /* Android back button / Escape on desktop */
         if ((event->key.key == SDLK_AC_BACK || event->key.key == SDLK_ESCAPE) && app->screen != SCR_HOME) {
@@ -129,6 +137,10 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event)
         ScanResult *r = event->user.data1;
         screens_on_scan(app, r);
         platform_free_scan(r);
+    } else if (event->type == app->ev_pick) {
+        if (event->user.data1) screens_on_backup_file(app, event->user.data1);
+    } else if (event->type == app->ev_backup) {
+        screens_on_backup_done(app, event->user.data1);
     } else if (event->type == app->ev_label) {
         LabelResult *r = event->user.data1;
         screens_on_label(app, r);
@@ -156,6 +168,7 @@ static SDL_AppResult dev_screenshot(App *app)
             app_navigate(app, SCR_LABEL);
         }
         if (open && SDL_strcmp(open, "settings") == 0) app_navigate(app, SCR_SETTINGS);
+        if (open && SDL_strcmp(open, "backup") == 0) app_navigate(app, SCR_BACKUP);
         if (open && SDL_strcmp(open, "new") == 0) {
             SDL_zero(app->edit_folder);
             db_folder_suggest_next(app->db, app->edit_folder.file_number, sizeof app->edit_folder.file_number);

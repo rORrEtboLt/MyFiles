@@ -22,3 +22,4 @@ xcuserdata/
 *.jks
 local.properties
 .gstack/
+keystore.properties

@@ -10,8 +10,12 @@
   <key>CFBundleName</key><string>MyFiles</string>
   <key>CFBundleIconName</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1.0</string>
-  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleShortVersionString</key><string>${MACOSX_BUNDLE_SHORT_VERSION_STRING}</string>
+  <key>CFBundleVersion</key><string>${MACOSX_BUNDLE_BUNDLE_VERSION}</string>
+  <key>NSHumanReadableCopyright</key><string>© 2026 Treant Private Limited</string>
+  <!-- Encrypted backups use the app's own standard cryptography (Argon2id, XChaCha20-Poly1305), so
+       this is true; answer the export compliance questions as in store/app-store.md. -->
+  <key>ITSAppUsesNonExemptEncryption</key><true/>
   <key>LSRequiresIPhoneOS</key><true/>
   <key>MinimumOSVersion</key><string>16.0</string>
   <!-- Full-screen launch without a storyboard -->
@@ -27,6 +31,28 @@
   <string>Pick an existing photo of a document or file label.</string>
   <key>NSPhotoLibraryAddUsageDescription</key>
   <string>Save a file label image so you can print it.</string>
+  <!-- Encrypted backups: MyFiles exports .myfilesbackup files and opens them from Mail, WhatsApp, Files... -->
+  <key>UTExportedTypeDeclarations</key>
+  <array>
+    <dict>
+      <key>UTTypeIdentifier</key><string>com.treantlabs.myfiles.backup</string>
+      <key>UTTypeDescription</key><string>MyFiles backup</string>
+      <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+      <key>UTTypeTagSpecification</key>
+      <dict><key>public.filename-extension</key><array><string>myfilesbackup</string></array></dict>
+    </dict>
+  </array>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key><string>MyFiles backup</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Owner</string>
+      <key>LSItemContentTypes</key><array><string>com.treantlabs.myfiles.backup</string></array>
+    </dict>
+  </array>
+  <!-- Opened backups are copied into the app, never edited in place -->
+  <key>LSSupportsOpeningDocumentsInPlace</key><false/>
   <!-- Allows a self-hosted http:// server on the local network during development; use https in production. -->
   <key>NSAppTransportSecurity</key>
   <dict><key>NSAllowsLocalNetworking</key><true/></dict>

@@ -7,10 +7,11 @@
 
 static SDL_Window *g_window;
 static char g_tmp_dir[1024];
-static Uint32 g_scan_event, g_label_event;
+static Uint32 g_scan_event, g_label_event, g_pick_event;
 
-void platform_init(SDL_Window *window, const char *tmp_dir, Uint32 scan_event, Uint32 label_event)
+void platform_init(SDL_Window *window, const char *tmp_dir, Uint32 scan_event, Uint32 label_event, Uint32 pick_event)
 {
+    g_pick_event = pick_event;
     g_window = window;
     SDL_strlcpy(g_tmp_dir, tmp_dir, sizeof g_tmp_dir);
     g_scan_event = scan_event;
@@ -137,4 +138,16 @@ void platform_share_file(const char *path, const char *mime)
     char url[1200];
     SDL_snprintf(url, sizeof url, "file://%s", path);
     SDL_OpenURL(url);
+}
+
+static void SDLCALL picked(void *userdata, const char *const *files, int filter)
+{
+    (void)userdata; (void)filter;
+    platform_post(g_pick_event, files && files[0] ? SDL_strdup(files[0]) : NULL);
+}
+
+void platform_pick_file(void)
+{
+    static const SDL_DialogFileFilter filters[] = {{"MyFiles backup", "myfilesbackup"}, {"All files", "*"}};
+    SDL_ShowOpenFileDialog(picked, NULL, g_window, filters, 2, NULL, false);
 }

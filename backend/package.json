@@ -1,6 +1,6 @@
 {
   "name": "myfiles-backend",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "description": "Sync + search API for MyFiles (physical file/envelope document index)",

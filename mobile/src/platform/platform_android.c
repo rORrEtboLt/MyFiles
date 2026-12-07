@@ -6,19 +6,20 @@
 
 #include "platform.h"
 
-static Uint32 g_scan_event, g_label_event;
+static Uint32 g_scan_event, g_label_event, g_pick_event;
 static jclass g_activity_cls, g_http_result_cls;
-static jmethodID g_init, g_scan_document, g_scan_label, g_share_file, g_http;
+static jmethodID g_init, g_scan_document, g_scan_label, g_share_file, g_pick_file, g_http;
 static jfieldID g_http_status, g_http_body;
 
-void platform_init(SDL_Window *window, const char *tmp_dir, Uint32 scan_event, Uint32 label_event)
+void platform_init(SDL_Window *window, const char *tmp_dir, Uint32 scan_event, Uint32 label_event, Uint32 pick_event)
 {
     (void)window;
+    g_pick_event = pick_event;
     g_scan_event = scan_event;
     g_label_event = label_event;
     JNIEnv *env = SDL_GetAndroidJNIEnv();
-    jclass cls = (*env)->FindClass(env, "com/example/myfiles/MyFilesActivity");
-    jclass res = (*env)->FindClass(env, "com/example/myfiles/HttpResult");
+    jclass cls = (*env)->FindClass(env, "com/treantlabs/myfiles/MyFilesActivity");
+    jclass res = (*env)->FindClass(env, "com/treantlabs/myfiles/HttpResult");
     g_activity_cls = (*env)->NewGlobalRef(env, cls);
     g_http_result_cls = (*env)->NewGlobalRef(env, res);
     (*env)->DeleteLocalRef(env, cls);
@@ -27,8 +28,9 @@ void platform_init(SDL_Window *window, const char *tmp_dir, Uint32 scan_event, U
     g_scan_document = (*env)->GetStaticMethodID(env, g_activity_cls, "scanDocument", "()V");
     g_scan_label = (*env)->GetStaticMethodID(env, g_activity_cls, "scanLabel", "()V");
     g_share_file = (*env)->GetStaticMethodID(env, g_activity_cls, "shareFile", "(Ljava/lang/String;Ljava/lang/String;)V");
+    g_pick_file = (*env)->GetStaticMethodID(env, g_activity_cls, "pickFile", "()V");
     g_http = (*env)->GetStaticMethodID(env, g_activity_cls, "http",
-                                       "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[B)Lcom/example/myfiles/HttpResult;");
+                                       "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;[B)Lcom/treantlabs/myfiles/HttpResult;");
     g_http_status = (*env)->GetFieldID(env, g_http_result_cls, "status", "I");
     g_http_body = (*env)->GetFieldID(env, g_http_result_cls, "body", "[B");
 
@@ -49,6 +51,12 @@ void platform_scan_label(void)
 {
     JNIEnv *env = SDL_GetAndroidJNIEnv();
     (*env)->CallStaticVoidMethod(env, g_activity_cls, g_scan_label);
+}
+
+void platform_pick_file(void)
+{
+    JNIEnv *env = SDL_GetAndroidJNIEnv();
+    (*env)->CallStaticVoidMethod(env, g_activity_cls, g_pick_file);
 }
 
 void platform_share_file(const char *path, const char *mime)
@@ -104,7 +112,7 @@ bool platform_http(const HttpRequest *req, HttpResponse *res)
 /* ---- callbacks from Kotlin (any thread) ------------------------------------------------------- */
 
 /* Declared as top-level `external fun`s in Native.kt (@file:JvmName("MyFilesNative")). */
-JNIEXPORT void JNICALL Java_com_example_myfiles_MyFilesNative_nativeScanDone(
+JNIEXPORT void JNICALL Java_com_treantlabs_myfiles_MyFilesNative_nativeScanDone(
     JNIEnv *env, jclass cls, jobjectArray paths, jintArray widths, jintArray heights, jobjectArray texts, jboolean cancelled, jstring error)
 {
     (void)cls;
@@ -135,7 +143,7 @@ JNIEXPORT void JNICALL Java_com_example_myfiles_MyFilesNative_nativeScanDone(
     platform_post(g_scan_event, r);
 }
 
-JNIEXPORT void JNICALL Java_com_example_myfiles_MyFilesNative_nativeLabelDone(
+JNIEXPORT void JNICALL Java_com_treantlabs_myfiles_MyFilesNative_nativeLabelDone(
     JNIEnv *env, jclass cls, jstring text, jboolean from_qr, jboolean cancelled, jstring error)
 {
     (void)cls;
@@ -149,4 +157,10 @@ JNIEXPORT void JNICALL Java_com_example_myfiles_MyFilesNative_nativeLabelDone(
         SDL_free(e);
     }
     platform_post(g_label_event, r);
+}
+
+JNIEXPORT void JNICALL Java_com_treantlabs_myfiles_MyFilesNative_nativePickDone(JNIEnv *env, jclass cls, jstring path)
+{
+    (void)cls;
+    platform_post(g_pick_event, path ? dup_jstring(env, path) : NULL);
 }

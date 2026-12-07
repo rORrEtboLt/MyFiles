@@ -2,6 +2,8 @@
 
 A phone-first index of your paper documents. Every envelope or box file gets a **file number**, either handwritten or on a printed QR label. You scan the documents that go inside it, and later you can search their text to find out which envelope holds the paper. Everything works offline. When you're online, the phone syncs with your own server.
 
+Sponsored by [Treant Labs](https://treantlabs.com) · [Donate](https://razorpay.me/@treant)
+
 ```
 mobile/    SDL3 app in C (iOS, Android, desktop for development). SQLite + FTS5, offline-first.
 backend/   Node.js + Hapi + PostgreSQL: accounts, sync, scan storage, search, printable labels.
@@ -17,6 +19,7 @@ backend/   Node.js + Hapi + PostgreSQL: accounts, sync, scan storage, search, pr
 | **Search** "bescom" or "insurance 2026" | Full-text search (SQLite FTS5) over titles, tags, OCR text and file numbers. Each result shows **which file** the paper is in. |
 | **Scan label** on an envelope | Reads the QR label, or a handwritten number with OCR, then opens that file. |
 | Go online | Sends local changes and scans, then downloads changes and scans from your other devices. |
+| **Settings → Backup & restore** | Writes everything into one encrypted `.myfilesbackup` file and opens the share sheet (mail, WhatsApp, Google Drive, Dropbox, Files). Restore by picking the file, or on iPhone by tapping it in Mail or WhatsApp. Restoring merges: newer edits win and nothing is deleted. |
 
 File numbers ignore case, spaces, punctuation and leading zeros, so `F-0042`, `f 42` and `F_042` all refer to the same file. The normalized number is the folder's ID on every device. If two phones create "F-42" while offline, the two records merge on sync instead of producing duplicates.
 
@@ -40,6 +43,7 @@ npm test        # integration tests against a throwaway Postgres database
 | `PUT/GET /api/pages/:id/image` | Scan JPEGs (stored on disk under `BLOB_DIR`) |
 | `GET /api/documents/:id/pdf` | The document's uploaded pages as one PDF (same layout as the phone's) |
 | `GET /api/search?q=` | Postgres full-text search |
+| `DELETE /api/account` | Deletes the account, all its rows and its scans on the server |
 | `GET /api/labels/F-0042.svg`, `/api/labels/sheet.svg?prefix=F-&from=1&count=10` | Printable labels (no auth needed; they contain no private data) |
 
 Environment variables: `PORT`, `DATABASE_URL`, `JWT_SECRET` (required in production), `BLOB_DIR`, `MAX_IMAGE_BYTES`.
@@ -80,7 +84,7 @@ To build and install on a connected iPhone from the command line:
 ```sh
 cmake -S . -B build-iosdev -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 \
   -DCMAKE_OSX_SYSROOT=iphoneos -DCMAKE_OSX_ARCHITECTURES=arm64 \
-  -DMYFILES_BUNDLE_ID=com.yourname.myfiles -DMYFILES_TEAM_ID=<your Apple team ID>
+  -DMYFILES_BUNDLE_ID=com.treantlabs.myfiles -DMYFILES_TEAM_ID=<Apple team ID>
 xcodebuild -project build-iosdev/MyFiles.xcodeproj -scheme MyFiles -configuration Release \
   -allowProvisioningUpdates -allowProvisioningDeviceRegistration build
 xcrun devicectl list devices                     # find your phone's identifier
@@ -102,9 +106,28 @@ cd mobile/android
 
 Needs NDK 27 and CMake 3.31 from the SDK Manager. **Not built or run yet:** this machine has no Android SDK. The JNI C code has been type-checked, but the Kotlin and Gradle files haven't been compiled.
 
+## Encrypted backups
+
+`src/backup.c`. The file holds a SQLite snapshot (sign-in details removed) and every scan. The key is
+Argon2id (64 MiB, 3 passes) of the passphrase. Data is encrypted in 64 KiB chunks with
+XChaCha20-Poly1305 ([Monocypher](https://monocypher.org), BSD-2-Clause or CC0). Each chunk is
+authenticated together with the header and an end-of-stream flag, so a wrong passphrase, an edited
+byte or a cut-off file is refused before anything is merged. The format is documented in
+`src/backup.h`. There is no way to recover a backup without its passphrase.
+
+## App Store and Google Play
+
+MyFiles is published by Treant Labs as `com.treantlabs.myfiles`. The listings, privacy answers and the launch checklist are in [store/](store/README.md).
+
 ## Notes and limits
 
 - Handwriting: Apple Vision reads handwritten file numbers well. ML Kit's on-device text recognition targets printed text, so on Android a printed QR label is the reliable option.
 - The default server URL scheme allows plain `http` on the local network for development. Use HTTPS in production.
 - Signing out keeps your documents on the phone. Signing in to a *different* account then uploads them into that account.
 - Scans are stored on the server's disk. To move them to S3 or another object store, change `backend/src/routes/images.js`.
+
+## Support
+
+MyFiles is free and sponsored by [Treant Labs](https://treantlabs.com).
+Donations go towards development: [donate via Razorpay](https://razorpay.me/@treant) (UPI, cards, netbanking).
+Privacy policy: https://treantlabs.com/privacy.html

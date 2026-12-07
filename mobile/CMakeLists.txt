@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(MyFiles VERSION 0.1.0 LANGUAGES C)
+project(MyFiles VERSION 1.0.0 LANGUAGES C)
 if(IOS)
   enable_language(OBJC)
 endif()
@@ -18,8 +18,11 @@ else()
 endif()
 option(MYFILES_VENDOR_SDL "Build SDL3, SDL3_ttf and SDL3_image from source" ${_vendor_default})
 option(MYFILES_TESTS "Build tests" ON)
-set(MYFILES_BUNDLE_ID "com.example.myfiles" CACHE STRING "iOS bundle identifier")
+set(MYFILES_BUNDLE_ID "com.treantlabs.myfiles" CACHE STRING "iOS bundle identifier (Treant Labs)")
 set(MYFILES_TEAM_ID "" CACHE STRING "Apple developer team ID for iOS code signing")
+# Store builds need a build number that goes up with every upload (App Store CFBundleVersion,
+# Play versionCode). The marketing version is PROJECT_VERSION above.
+set(MYFILES_BUILD_NUMBER "1" CACHE STRING "Build number for store uploads")
 
 # ---- third-party ------------------------------------------------------------------------------------
 
@@ -38,7 +41,12 @@ FetchContent_Declare(qrcodegen
   URL https://github.com/nayuki/QR-Code-generator/archive/refs/tags/v1.8.0.tar.gz
   URL_HASH SHA256=2ec0a4d33d6f521c942eeaf473d42d5fe139abcfa57d2beffe10c5cf7d34ae60
   DOWNLOAD_EXTRACT_TIMESTAMP TRUE SOURCE_SUBDIR _none)
-FetchContent_MakeAvailable(sqlite cjson qrcodegen)
+# Monocypher: Argon2id + XChaCha20-Poly1305 for encrypted backups (BSD-2-Clause or CC0).
+FetchContent_Declare(monocypher
+  URL https://monocypher.org/download/monocypher-4.0.2.tar.gz
+  URL_HASH SHA256=38d07179738c0c90677dba3ceb7a7b8496bcfea758ba1a53e803fed30ae0879c
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE SOURCE_SUBDIR _none)
+FetchContent_MakeAvailable(sqlite cjson qrcodegen monocypher)
 
 add_library(mf_sqlite STATIC ${sqlite_SOURCE_DIR}/sqlite3.c)
 target_include_directories(mf_sqlite PUBLIC ${sqlite_SOURCE_DIR})
@@ -46,8 +54,9 @@ target_compile_definitions(mf_sqlite PRIVATE
   SQLITE_ENABLE_FTS5 SQLITE_DQS=0 SQLITE_THREADSAFE=1 SQLITE_DEFAULT_MEMSTATUS=0
   SQLITE_OMIT_LOAD_EXTENSION SQLITE_OMIT_DEPRECATED)
 
-add_library(mf_thirdparty STATIC ${cjson_SOURCE_DIR}/cJSON.c ${qrcodegen_SOURCE_DIR}/c/qrcodegen.c)
-target_include_directories(mf_thirdparty PUBLIC ${cjson_SOURCE_DIR} ${qrcodegen_SOURCE_DIR}/c)
+add_library(mf_thirdparty STATIC ${cjson_SOURCE_DIR}/cJSON.c ${qrcodegen_SOURCE_DIR}/c/qrcodegen.c
+  ${monocypher_SOURCE_DIR}/src/monocypher.c)
+target_include_directories(mf_thirdparty PUBLIC ${cjson_SOURCE_DIR} ${qrcodegen_SOURCE_DIR}/c ${monocypher_SOURCE_DIR}/src)
 
 if(MYFILES_VENDOR_SDL)
   set(SDL_SHARED OFF CACHE BOOL "" FORCE)
@@ -79,9 +88,12 @@ endif()
 
 # ---- core (no UI, no platform code) -----------------------------------------------------------------
 
-add_library(myfiles_core STATIC src/fileno.c src/db.c src/sync.c src/pdf.c)
+add_library(myfiles_core STATIC src/fileno.c src/db.c src/sync.c src/pdf.c src/backup.c)
 target_include_directories(myfiles_core PUBLIC src)
 target_link_libraries(myfiles_core PUBLIC SDL3::SDL3 mf_sqlite mf_thirdparty)
+if(WIN32)
+  target_link_libraries(myfiles_core PRIVATE bcrypt)
+endif()
 
 # ---- app --------------------------------------------------------------------------------------------
 
@@ -97,7 +109,7 @@ endif()
 set(FONT_FILES ${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/NotoSans-Regular.ttf ${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/NotoSans-Bold.ttf)
 set(IMAGE_FILES ${CMAKE_CURRENT_SOURCE_DIR}/assets/images/logo.png)
 if(IOS)
-  set(ICON_FILES ${CMAKE_CURRENT_SOURCE_DIR}/ios/Assets.xcassets)
+  set(ICON_FILES ${CMAKE_CURRENT_SOURCE_DIR}/ios/Assets.xcassets ${CMAKE_CURRENT_SOURCE_DIR}/ios/PrivacyInfo.xcprivacy)
 elseif(APPLE)
   set(ICON_FILES ${CMAKE_CURRENT_SOURCE_DIR}/brand/MyFiles.icns)
 endif()
@@ -112,6 +124,7 @@ else()
 endif()
 
 target_link_libraries(${APP_TARGET} PRIVATE myfiles_core SDL3_ttf::SDL3_ttf SDL3_image::SDL3_image)
+target_compile_definitions(${APP_TARGET} PRIVATE MYFILES_VERSION="${PROJECT_VERSION}")
 if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
   target_compile_options(myfiles_core PRIVATE -Wall -Wextra -Wno-unused-parameter)
   target_compile_options(${APP_TARGET} PRIVATE -Wall -Wextra -Wno-unused-parameter)
@@ -124,6 +137,10 @@ if(IOS)
   set_target_properties(MyFiles PROPERTIES
     MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/ios/Info.plist.in
     MACOSX_BUNDLE_GUI_IDENTIFIER "${MYFILES_BUNDLE_ID}"
+    MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+    MACOSX_BUNDLE_BUNDLE_VERSION "${MYFILES_BUILD_NUMBER}"
+    XCODE_ATTRIBUTE_MARKETING_VERSION "${PROJECT_VERSION}"
+    XCODE_ATTRIBUTE_CURRENT_PROJECT_VERSION "${MYFILES_BUILD_NUMBER}"
     XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "${MYFILES_BUNDLE_ID}"
     XCODE_ATTRIBUTE_DEVELOPMENT_TEAM "${MYFILES_TEAM_ID}"
     XCODE_ATTRIBUTE_CODE_SIGN_STYLE "Automatic"
@@ -134,7 +151,8 @@ if(IOS)
     XCODE_ATTRIBUTE_ASSETCATALOG_COMPILER_APPICON_NAME "AppIcon")
   target_compile_options(${APP_TARGET} PRIVATE $<$<COMPILE_LANGUAGE:OBJC>:-fobjc-arc>)
   target_link_libraries(${APP_TARGET} PRIVATE
-    "-framework UIKit" "-framework Vision" "-framework VisionKit" "-framework AVFoundation" "-framework Foundation")
+    "-framework UIKit" "-framework Vision" "-framework VisionKit" "-framework AVFoundation" "-framework Foundation"
+    "-framework UniformTypeIdentifiers")
 elseif(APPLE)
   set_source_files_properties(${FONT_FILES} PROPERTIES MACOSX_PACKAGE_LOCATION "Resources/fonts")
   set_source_files_properties(${IMAGE_FILES} PROPERTIES MACOSX_PACKAGE_LOCATION "Resources/images")

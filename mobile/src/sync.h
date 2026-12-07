@@ -33,6 +33,10 @@ void sync_request(SyncEngine *s);
 /* Sign in (or create an account) then sync. server_url like "https://files.example.com". */
 void sync_sign_in(SyncEngine *s, const char *server_url, const char *email, const char *password, bool create_account);
 
+/* Delete the signed-in account and everything stored for it on the server, then sign out.
+ * Documents on this phone are kept. */
+void sync_delete_account(SyncEngine *s);
+
 SyncState sync_status(SyncEngine *s, char *message, int cap);
 
 /* Runs one full sync synchronously on the calling thread (used by tests). */

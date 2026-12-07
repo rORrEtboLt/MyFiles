@@ -4,12 +4,13 @@
 #import <UIKit/UIKit.h>
 #import <Vision/Vision.h>
 #import <VisionKit/VisionKit.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 #include "platform.h"
 
 static SDL_Window *g_window;
 static char g_tmp_dir[1024];
-static Uint32 g_scan_event, g_label_event;
+static Uint32 g_scan_event, g_label_event, g_pick_event;
 
 static UIViewController *root_controller(void)
 {
@@ -168,9 +169,10 @@ static void post_cancel(BOOL label)
 
 @end
 
-void platform_init(SDL_Window *window, const char *tmp_dir, Uint32 scan_event, Uint32 label_event)
+void platform_init(SDL_Window *window, const char *tmp_dir, Uint32 scan_event, Uint32 label_event, Uint32 pick_event)
 {
     g_window = window;
+    g_pick_event = pick_event;
     SDL_strlcpy(g_tmp_dir, tmp_dir, sizeof g_tmp_dir);
     g_scan_event = scan_event;
     g_label_event = label_event;
@@ -216,6 +218,36 @@ void platform_share_file(const char *path, const char *mime)
     vc.popoverPresentationController.sourceView = root.view; /* iPad */
     vc.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(root.view.bounds), CGRectGetMidY(root.view.bounds), 1, 1);
     [root presentViewController:vc animated:YES completion:nil];
+}
+
+/* ---- file picker ---------------------------------------------------------------------------- */
+
+@interface MFPickDelegate : NSObject <UIDocumentPickerDelegate>
+@end
+
+static MFPickDelegate *g_pick_delegate;
+
+@implementation MFPickDelegate
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls
+{
+    /* asCopy:YES puts a private copy in the app's tmp folder, readable without security scopes. */
+    NSURL *url = urls.firstObject;
+    platform_post(g_pick_event, url ? SDL_strdup(url.fileSystemRepresentation) : NULL);
+}
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller
+{
+    platform_post(g_pick_event, NULL);
+}
+@end
+
+void platform_pick_file(void)
+{
+    if (!g_pick_delegate) g_pick_delegate = [[MFPickDelegate alloc] init];
+    /* Any file: backups that went through mail or WhatsApp may have lost their type. */
+    UIDocumentPickerViewController *vc = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeData] asCopy:YES];
+    vc.delegate = g_pick_delegate;
+    vc.allowsMultipleSelection = NO;
+    [root_controller() presentViewController:vc animated:YES completion:nil];
 }
 
 /* ---- HTTP ------------------------------------------------------------------------------------- */

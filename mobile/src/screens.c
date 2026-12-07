@@ -1,4 +1,6 @@
 #include "app.h"
+#include "backup.h"
+#include "brand.h"
 #include "fileno.h"
 #include "label.h"
 #include "pdf.h"
@@ -1033,7 +1035,7 @@ static void draw_settings(App *app)
     if (status[0]) cy += ui_text_wrapped(ui, FONT_BODY, x, cy, w, status, t->text) + 4;
     cy += ui_text_wrapped(ui, FONT_SMALL, x, cy, w, counts, t->text_muted) + GAP;
 
-    bool sign_in = false, create = false, sync_now = false, sign_out = false, sheet = false;
+    bool sign_in = false, create = false, sync_now = false, sign_out = false, sheet = false, delete_account = false;
     if (signed_in) {
         char who[300];
         SDL_snprintf(who, sizeof who, "Signed in as %s on %s", app->email, app->server_url);
@@ -1041,7 +1043,14 @@ static void draw_settings(App *app)
         two_buttons(app, cy, "Sync now", BTN_PRIMARY, &sync_now, "Sign out", BTN_SECONDARY, &sign_out);
         cy += BTN_H + GAP;
         sheet = ui_button(ui, (SDL_FRect){x, cy, w, BTN_H}, "Print a sheet of numbered labels", BTN_SECONDARY);
-        cy += BTN_H + GAP * 2;
+        cy += BTN_H + GAP;
+        delete_account = ui_button(ui, (SDL_FRect){x, cy, w, BTN_H},
+                                   app->confirm_delete ? "Tap again to delete account and server copies" : "Delete account",
+                                   BTN_DANGER);
+        cy += BTN_H + 4;
+        cy += ui_text_wrapped(ui, FONT_SMALL, x, cy, w,
+                              "Deletes your account and every scan stored on the server. Documents on this phone are kept.",
+                              t->text_muted) + GAP * 2;
     } else {
         cy += paragraph(app, cy, "Everything works offline. Sign in to back up your scans and see them on your other devices.");
         cy += field(app, cy, "SERVER", app->server_url, sizeof app->server_url, "https://files.example.com", SDL_TEXTINPUT_TYPE_TEXT_USERNAME);
@@ -1050,10 +1059,33 @@ static void draw_settings(App *app)
         two_buttons(app, cy, "Sign in", BTN_PRIMARY, &sign_in, "Create account", BTN_SECONDARY, &create);
         cy += BTN_H + GAP * 2;
     }
+    cy += section_title(app, cy, "BACKUP");
+    cy += paragraph(app, cy, "Keep an encrypted copy of everything in your mail, WhatsApp, Google Drive or Dropbox.");
+    bool open_backup = ui_button(ui, (SDL_FRect){x, cy, w, BTN_H}, "Backup & restore", BTN_SECONDARY);
+    cy += BTN_H + GAP * 2;
     cy += section_title(app, cy, "ABOUT");
     cy += paragraph(app, cy, "Documents, scans and the search index are stored on this phone. File numbers ignore case, "
                              "spaces and leading zeros, so F-0042, f 42 and F42-style labels all find the same file.");
+#if MYFILES_SHOW_DONATE
+    cy += paragraph(app, cy, "MyFiles " MYFILES_VERSION ". Sponsored by " MYFILES_PUBLISHER
+                             ". MyFiles is free; donations help keep it going.");
+#else
+    cy += paragraph(app, cy, "MyFiles " MYFILES_VERSION ". Sponsored by " MYFILES_PUBLISHER ".");
+#endif
+    bool open_sponsor = false, open_privacy = false;
+    two_buttons(app, cy, "treantlabs.com", BTN_SECONDARY, &open_sponsor, "Privacy policy", BTN_SECONDARY, &open_privacy);
+    cy += BTN_H + GAP;
+#if MYFILES_SHOW_DONATE
+    bool donate = ui_button(ui, (SDL_FRect){x, cy, w, BTN_H}, "Donate", BTN_SECONDARY);
+    cy += BTN_H + GAP;
+    if (donate) SDL_OpenURL(MYFILES_DONATE_URL);
+#endif
     ui_scroll_end(ui, view, scroll, cy - start + 24);
+
+    if (open_backup) app_navigate(app, SCR_BACKUP);
+    if (open_sponsor) SDL_OpenURL(MYFILES_SPONSOR_URL);
+    if (open_privacy) SDL_OpenURL(MYFILES_PRIVACY_URL);
+    if (!delete_account && (sign_in || create || sync_now || sign_out || sheet)) app->confirm_delete = false;
 
     if (sign_in || create) {
         if (!app->server_url[0] || !app->email[0] || SDL_strlen(app->password) < 8) {
@@ -1065,6 +1097,14 @@ static void draw_settings(App *app)
         SDL_memset(app->password, 0, sizeof app->password);
     } else if (sync_now) {
         sync_request(app->sync);
+    } else if (delete_account) {
+        if (!app->confirm_delete) {
+            app->confirm_delete = true;
+        } else {
+            app->confirm_delete = false;
+            sync_delete_account(app->sync);
+            app->reload = true;
+        }
     } else if (sign_out) {
         db_meta_set(app->db, "token", "");
         app_toast(app, "Signed out. Your documents stay on this phone.");
@@ -1073,6 +1113,169 @@ static void draw_settings(App *app)
         char url[512];
         SDL_snprintf(url, sizeof url, "%s/api/labels/sheet.svg?prefix=F-&from=1&count=10&pad=4", app->server_url);
         SDL_OpenURL(url);
+    }
+}
+
+/* ---- backup --------------------------------------------------------------------------------- */
+
+typedef struct {
+    App *app;
+    bool restore;
+    char path[1200];
+    char pass[128];
+    BackupStats stats;
+    bool ok;
+    char err[256];
+} BackupJob;
+
+static int SDLCALL backup_worker(void *data)
+{
+    BackupJob *j = data;
+    App *app = j->app;
+    j->ok = j->restore
+                ? backup_restore(app->db_path, app->pages_dir, app->tmp_dir, j->path, j->pass, &j->stats, j->err, sizeof j->err)
+                : backup_create(app->db_path, app->pages_dir, app->tmp_dir, j->path, j->pass, &j->stats, j->err, sizeof j->err);
+    SDL_memset(j->pass, 0, sizeof j->pass);
+    platform_post(app->ev_backup, j);
+    return 0;
+}
+
+static void start_backup_job(App *app, bool restore, const char *path, char *pass)
+{
+    BackupJob *j = SDL_calloc(1, sizeof *j);
+    j->app = app;
+    j->restore = restore;
+    SDL_strlcpy(j->path, path, sizeof j->path);
+    SDL_strlcpy(j->pass, pass, sizeof j->pass);
+    SDL_memset(pass, 0, 128);
+    SDL_Thread *t = SDL_CreateThread(backup_worker, "backup", j);
+    if (!t) {
+        SDL_free(j);
+        app_toast(app, "Could not start the backup");
+        return;
+    }
+    SDL_DetachThread(t);
+    app->backup_busy = true;
+    SDL_strlcpy(app->backup_status, restore ? "Decrypting and restoring..." : "Encrypting your documents...", sizeof app->backup_status);
+    ui_unfocus(&app->ui);
+}
+
+/* Old backups in tmp/ have been shared already; only the newest is kept. */
+static void remove_old_backups(App *app)
+{
+    int n = 0;
+    char **files = SDL_GlobDirectory(app->tmp_dir, "*" BACKUP_EXTENSION "*", 0, &n);
+    for (int i = 0; files && i < n; i++) {
+        char p[1200];
+        SDL_snprintf(p, sizeof p, "%s%s", app->tmp_dir, files[i]);
+        SDL_RemovePath(p);
+    }
+    SDL_free(files);
+}
+
+void screens_on_backup_file(App *app, char *path)
+{
+    SDL_strlcpy(app->restore_path, path, sizeof app->restore_path);
+    SDL_free(path);
+    if (app->screen != SCR_BACKUP) app_navigate(app, SCR_BACKUP);
+    app_toast(app, "Enter the passphrase to restore this backup");
+}
+
+void screens_on_backup_done(App *app, void *data)
+{
+    BackupJob *j = data;
+    app->backup_busy = false;
+    app->backup_status[0] = '\0';
+    if (!j->ok) {
+        app_toast(app, "%s", j->err[0] ? j->err : "Backup failed");
+    } else if (j->restore) {
+        /* A copy the picker made inside tmp/ is no longer needed. */
+        if (SDL_strncmp(j->path, app->tmp_dir, SDL_strlen(app->tmp_dir)) == 0) SDL_RemovePath(j->path);
+        app->restore_path[0] = '\0';
+        app_toast(app, "Restored: %d file%s, %d document%s, %d page%s", j->stats.folders, j->stats.folders == 1 ? "" : "s",
+                  j->stats.documents, j->stats.documents == 1 ? "" : "s", j->stats.pages, j->stats.pages == 1 ? "" : "s");
+        app->reload = true;
+        app_changed(app); /* restored rows sync to the server, if signed in */
+    } else {
+        platform_share_file(j->path, "application/octet-stream");
+        app_toast(app, "Backup ready: %d document%s, %d scan%s", j->stats.documents, j->stats.documents == 1 ? "" : "s",
+                  j->stats.images, j->stats.images == 1 ? "" : "s");
+    }
+    SDL_free(j);
+}
+
+static const char *base_name(const char *path)
+{
+    const char *b = path;
+    for (const char *p = path; *p; p++)
+        if (*p == '/' || *p == '\\') b = p + 1;
+    return b;
+}
+
+static void draw_backup(App *app)
+{
+    Ui *ui = &app->ui;
+    const Theme *t = &ui->theme;
+    float y = header(app, "Backup", true, NULL, NULL);
+    SDL_FRect view = {0, y, ui->w, bottom(app) - y};
+    float *scroll = &app->scroll[SCR_BACKUP];
+    float cy = ui_scroll_begin(ui, view, scroll) + PAD, start = cy - PAD;
+    float x = content_x(app), w = content_w(app);
+
+    cy += paragraph(app, cy, "A backup is one encrypted file with all your files, documents, text and scans. Send it to "
+                             "yourself by mail, WhatsApp, Google Drive or Dropbox, and restore it on any phone.");
+
+    bool create = false, choose = false, restore = false, cancel = false;
+    if (app->backup_busy) {
+        cy += ui_text_wrapped(ui, FONT_BODY, x, cy, w, app->backup_status, t->text) + GAP;
+        cy += paragraph(app, cy, "Keep MyFiles open until this finishes.");
+    } else {
+        cy += section_title(app, cy, "CREATE A BACKUP");
+        cy += field(app, cy, "PASSPHRASE (8+ characters)", app->backup_pass, sizeof app->backup_pass, "", SDL_TEXTINPUT_TYPE_TEXT_PASSWORD_HIDDEN);
+        cy += field(app, cy, "REPEAT PASSPHRASE", app->backup_pass2, sizeof app->backup_pass2, "", SDL_TEXTINPUT_TYPE_TEXT_PASSWORD_HIDDEN);
+        cy += ui_text_wrapped(ui, FONT_SMALL, x, cy, w,
+                              "Write the passphrase down. Without it nobody can open the backup, not even Treant Labs.",
+                              t->text_muted) + GAP;
+        create = ui_button(ui, (SDL_FRect){x, cy, w, BTN_H}, "Create and share backup", BTN_PRIMARY);
+        cy += BTN_H + GAP * 2;
+
+        cy += section_title(app, cy, "RESTORE");
+        if (!app->restore_path[0]) {
+            cy += paragraph(app, cy, "Restoring adds what is missing and keeps any newer edits on this phone. Nothing is deleted.");
+            choose = ui_button(ui, (SDL_FRect){x, cy, w, BTN_H}, "Choose a backup file", BTN_SECONDARY);
+            cy += BTN_H + GAP;
+        } else {
+            char line[1200];
+            SDL_snprintf(line, sizeof line, "Backup: %s", base_name(app->restore_path));
+            cy += ui_text_wrapped(ui, FONT_BODY, x, cy, w, line, t->text) + GAP;
+            cy += field(app, cy, "PASSPHRASE", app->restore_pass, sizeof app->restore_pass, "", SDL_TEXTINPUT_TYPE_TEXT_PASSWORD_HIDDEN);
+            two_buttons(app, cy, "Restore", BTN_PRIMARY, &restore, "Cancel", BTN_SECONDARY, &cancel);
+            cy += BTN_H + GAP;
+        }
+    }
+    ui_scroll_end(ui, view, scroll, cy - start + 24);
+
+    if (create) {
+        if (SDL_strlen(app->backup_pass) < BACKUP_MIN_PASSPHRASE) {
+            app_toast(app, "Use a passphrase of at least %d characters", BACKUP_MIN_PASSPHRASE);
+        } else if (SDL_strcmp(app->backup_pass, app->backup_pass2) != 0) {
+            app_toast(app, "The two passphrases are different");
+        } else {
+            remove_old_backups(app);
+            char name[128], path[1200];
+            backup_default_name(name, sizeof name);
+            SDL_snprintf(path, sizeof path, "%s%s", app->tmp_dir, name);
+            SDL_memset(app->backup_pass2, 0, sizeof app->backup_pass2);
+            start_backup_job(app, false, path, app->backup_pass);
+        }
+    } else if (choose) {
+        platform_pick_file();
+    } else if (restore) {
+        if (!app->restore_pass[0]) app_toast(app, "Enter the backup's passphrase");
+        else start_backup_job(app, true, app->restore_path, app->restore_pass);
+    } else if (cancel) {
+        app->restore_path[0] = '\0';
+        SDL_memset(app->restore_pass, 0, sizeof app->restore_pass);
     }
 }
 
@@ -1091,6 +1294,7 @@ void screens_draw(App *app)
     case SCR_LABEL: draw_label(app); break;
     case SCR_LABEL_MATCH: draw_label_match(app); break;
     case SCR_SETTINGS: draw_settings(app); break;
+    case SCR_BACKUP: draw_backup(app); break;
     default: app->screen = SCR_HOME; break;
     }
     /* Keep reload set across a navigation so the new screen loads its data on its first frame. */
