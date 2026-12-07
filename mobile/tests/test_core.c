@@ -2,6 +2,7 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 
+#include "backup.h"
 #include "db.h"
 #include "fileno.h"
 #include "pdf.h"
@@ -199,6 +200,141 @@ static void test_pdf(const char *dir)
     if (!SDL_getenv("KEEP_TEST_PDF")) SDL_RemovePath(out);
 }
 
+static Db *fresh_phone(const char *root, const char *name, char *db_path, char *pages_dir)
+{
+    SDL_snprintf(db_path, 1200, "%s%s.db", root, name);
+    SDL_snprintf(pages_dir, 1200, "%s%s-pages/", root, name);
+    SDL_CreateDirectory(pages_dir);
+    return db_open(db_path);
+}
+
+static void test_backup(const char *base)
+{
+    char root[1200], a_db[1200], a_pages[1200], b_db[1200], b_pages[1200], tmp[1200], file[1200], err[256];
+    SDL_snprintf(root, sizeof root, "%sbackup-test-%llu/", base, (unsigned long long)SDL_GetTicksNS());
+    SDL_snprintf(tmp, sizeof tmp, "%stmp/", root);
+    SDL_CreateDirectory(tmp);
+    SDL_snprintf(file, sizeof file, "%stest" BACKUP_EXTENSION, root);
+
+    /* Phone A: one file, one document with a scanned page, signed in to a server. */
+    Db *a = fresh_phone(root, "a", a_db, a_pages);
+    Folder f = {0};
+    SDL_strlcpy(f.file_number, "F-0007", sizeof f.file_number);
+    SDL_strlcpy(f.title, "Insurance", sizeof f.title);
+    CHECK(db_folder_save(a, &f));
+    Document d = {0};
+    SDL_strlcpy(d.folder_id, f.id, sizeof d.folder_id);
+    SDL_strlcpy(d.title, "Car policy", sizeof d.title);
+    CHECK(db_document_save(a, &d));
+    char pid[ID_LEN], img[ID_LEN + 8], path[1300];
+    new_id(pid);
+    SDL_snprintf(img, sizeof img, "%s.jpg", pid);
+    SDL_snprintf(path, sizeof path, "%s%s", a_pages, img);
+    CHECK(SDL_SaveFile(path, JPEG_RGB, sizeof JPEG_RGB));
+    CHECK(db_page_add(a, d.id, pid, img, 40, 60, "policy number ZQ-4471-SECRET"));
+    db_meta_set(a, "token", "sign-in-token-must-not-leak");
+    /* A second, larger scan so the backup spans several 64 KiB chunks. */
+    const size_t big_len = 300 * 1024 + 17;
+    Uint8 *big = SDL_malloc(big_len);
+    for (size_t i = 0; i < big_len; i++) big[i] = (Uint8)(i * 31 + (i >> 9));
+    char pid2[ID_LEN], img2[ID_LEN + 8];
+    new_id(pid2);
+    SDL_snprintf(img2, sizeof img2, "%s.jpg", pid2);
+    SDL_snprintf(path, sizeof path, "%s%s", a_pages, img2);
+    CHECK(SDL_SaveFile(path, big, big_len));
+    CHECK(db_page_add(a, d.id, pid2, img2, 40, 60, "page two"));
+
+    BackupStats st;
+    CHECK(!backup_create(a_db, a_pages, tmp, file, "short", &st, err, sizeof err)); /* passphrase too short */
+    CHECK(backup_create(a_db, a_pages, tmp, file, "correct horse battery", &st, err, sizeof err));
+    if (err[0]) SDL_Log("backup_create: %s", err);
+    CHECK(st.folders == 1 && st.documents == 1 && st.pages == 2 && st.images == 2);
+
+    size_t len = 0;
+    char *enc = SDL_LoadFile(file, &len);
+    CHECK(enc && len > sizeof JPEG_RGB);
+    if (enc) {
+        CHECK(SDL_memcmp(enc, "MYFILESBACKUP", 13) == 0);
+        CHECK(!contains(enc, len, "ZQ-4471")); /* encrypted */
+        CHECK(!contains(enc, len, "Insurance"));
+    }
+
+    /* Wrong passphrase, flipped byte, truncated file: all refused, nothing changed. */
+    Db *b = fresh_phone(root, "b", b_db, b_pages);
+    CHECK(!backup_restore(b_db, b_pages, tmp, file, "wrong horse battery", &st, err, sizeof err));
+    CHECK(SDL_strstr(err, "Wrong passphrase") != NULL);
+    char bad[1300];
+    SDL_snprintf(bad, sizeof bad, "%sbad" BACKUP_EXTENSION, root);
+    if (enc) {
+        enc[len - 3] ^= 1;
+        CHECK(SDL_SaveFile(bad, enc, len));
+        CHECK(!backup_restore(b_db, b_pages, tmp, bad, "correct horse battery", &st, err, sizeof err));
+        enc[len - 3] ^= 1;
+        CHECK(SDL_SaveFile(bad, enc, len - 40));
+        CHECK(!backup_restore(b_db, b_pages, tmp, bad, "correct horse battery", &st, err, sizeof err));
+        CHECK(SDL_SaveFile(bad, "hello", 5));
+        CHECK(!backup_restore(b_db, b_pages, tmp, bad, "correct horse battery", &st, err, sizeof err));
+        CHECK(SDL_strstr(err, "not a MyFiles backup") != NULL);
+    }
+    Folder got;
+    CHECK(!db_folder_get(b, "F-7", &got));
+
+    /* Phone B already has its own newer edit of the same file number, and its own sign-in. */
+    Folder mine = {0};
+    SDL_strlcpy(mine.file_number, "F-7", sizeof mine.file_number);
+    SDL_strlcpy(mine.title, "Insurance (B)", sizeof mine.title);
+    SDL_Delay(5);
+    CHECK(db_folder_save(b, &mine));
+    db_meta_set(b, "token", "b-token");
+
+    CHECK(backup_restore(b_db, b_pages, tmp, file, "correct horse battery", &st, err, sizeof err));
+    if (err[0]) SDL_Log("backup_restore: %s", err);
+    CHECK(st.folders == 0 && st.documents == 1 && st.pages == 2 && st.images == 2);
+    CHECK(db_folder_get(b, "F-7", &got) && SDL_strcmp(got.title, "Insurance (B)") == 0); /* newer local edit kept */
+    SearchHit hits[4];
+    CHECK(db_search(b, "ZQ-4471", hits, 4) == 1);
+    Page pages[2];
+    CHECK(db_page_list(b, d.id, pages, 2) == 2);
+    SDL_snprintf(path, sizeof path, "%s%s", b_pages, pages[0].image_file);
+    size_t ilen = 0;
+    void *data = SDL_LoadFile(path, &ilen);
+    CHECK(data && ilen == sizeof JPEG_RGB && SDL_memcmp(data, JPEG_RGB, ilen) == 0);
+    SDL_free(data);
+    SDL_snprintf(path, sizeof path, "%s%s", b_pages, img2);
+    data = SDL_LoadFile(path, &ilen);
+    CHECK(data && ilen == big_len && SDL_memcmp(data, big, big_len) == 0);
+    SDL_free(data);
+    char tok[32];
+    db_meta_get(b, "token", tok, sizeof tok);
+    CHECK_STR(tok, "b-token"); /* sign-in is never taken from a backup */
+    SyncCounts c;
+    db_sync_counts(b, &c);
+    CHECK(c.pending_rows >= 4 && c.pending_images == 2); /* restored rows and the scan will sync */
+
+    /* Restoring the same backup again changes nothing. */
+    CHECK(backup_restore(b_db, b_pages, tmp, file, "correct horse battery", &st, err, sizeof err));
+    CHECK(st.folders == 0 && st.documents == 0 && st.pages == 0 && st.images == 0);
+
+    SDL_free(enc);
+    db_close(a);
+    db_close(b);
+    const char *rm[] = {file, bad, a_db, b_db};
+    for (size_t i = 0; i < SDL_arraysize(rm); i++) SDL_RemovePath(rm[i]);
+    SDL_snprintf(path, sizeof path, "%s%s", a_pages, img);
+    SDL_RemovePath(path);
+    SDL_snprintf(path, sizeof path, "%s%s", b_pages, img);
+    SDL_RemovePath(path);
+    const char *dirs[] = {a_pages, b_pages};
+    for (int i = 0; i < 2; i++) {
+        SDL_snprintf(path, sizeof path, "%s%s", dirs[i], img2);
+        SDL_RemovePath(path);
+        SDL_RemovePath(dirs[i]);
+    }
+    SDL_free(big);
+    SDL_RemovePath(tmp);
+    SDL_RemovePath(root);
+}
+
 int main(int argc, char **argv)
 {
     (void)argc; (void)argv;
@@ -209,6 +345,7 @@ int main(int argc, char **argv)
     test_db(path);
     SDL_free(path);
     test_pdf(SDL_GetBasePath());
+    test_backup(SDL_GetBasePath());
     SDL_Log("%s (%d failures)", failures ? "FAILED" : "OK", failures);
     return failures ? 1 : 0;
 }

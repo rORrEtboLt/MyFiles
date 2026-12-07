@@ -18,6 +18,7 @@ typedef enum {
     SCR_LABEL,
     SCR_LABEL_MATCH,
     SCR_SETTINGS,
+    SCR_BACKUP,
     SCR_COUNT
 } ScreenId;
 
@@ -33,8 +34,9 @@ typedef struct {
     char pages_dir[1024];
     char tmp_dir[1024];
     char pdfs_dir[1024]; /* one PDF per document: <doc id>.pdf, rebuilt from the page JPEGs */
+    char db_path[1200];
 
-    Uint32 ev_sync, ev_scan, ev_label, ev_wake;
+    Uint32 ev_sync, ev_scan, ev_label, ev_wake, ev_pick, ev_backup;
     SDL_TimerID autosync_timer;
 
     ScreenId screen;
@@ -87,6 +89,12 @@ typedef struct {
     char email[160];
     char password[160];
 
+    /* encrypted backup */
+    char backup_pass[128], backup_pass2[128], restore_pass[128];
+    char restore_path[1024]; /* backup chosen for restore */
+    bool backup_busy;
+    char backup_status[160];
+
     char toast[200];
     Uint64 toast_until;
 } App;
@@ -103,5 +111,9 @@ void app_open_document(App *app, const char *id);
 void screens_draw(App *app);
 void screens_on_scan(App *app, ScanResult *r);
 void screens_on_label(App *app, LabelResult *r);
+/* A backup file was picked, or opened from another app (mail, WhatsApp, Files). Takes path. */
+void screens_on_backup_file(App *app, char *path);
+/* A backup or restore finished on its worker thread. Takes the job. */
+void screens_on_backup_done(App *app, void *job);
 
 #endif

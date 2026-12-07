@@ -84,6 +84,7 @@ h3 { font-size: 20px; margin: 28px 0 8px; }
 .hero p.lead { font-size: 19px; }
 .cta { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 22px; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.facts { margin: 18px 0 0; color: var(--muted); font-size: 15px; }
 .chips li { background: var(--teal-soft); color: var(--teal); font-weight: 600; font-size: 14px; padding: 6px 12px; border-radius: 999px; }
 .phones { position: relative; height: 560px; }
 .phone { position: absolute; width: 250px; border-radius: 34px; padding: 10px; background: #0f1413; box-shadow: 0 30px 60px rgba(20,69,66,.28), 0 4px 10px rgba(0,0,0,.15); }
@@ -189,7 +190,7 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: cent
   .g3, .g2, .flow { grid-template-columns: 1fr; }
   .use-row { grid-template-columns: 1fr; }
   .use-row .shot { max-width: 220px; }
-  .bar .hide-sm { display: none; }
+  .bar .hide-sm, .bar .donate { display: none; }  /* Donate is still in the hero line and footer */
   .phones { height: 370px; }
   .phone { width: 160px; }
   .cta .btn { flex: 1 1 100%; }
@@ -208,6 +209,7 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: cent
       <button class="icon-btn" id="theme" type="button" aria-label="Switch colour theme" title="Switch colour theme">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
       </button>
+      <a class="icon-btn donate" href="https://razorpay.me/@treant" target="_blank" rel="noopener">Donate</a>
       <a class="icon-btn" href="https://github.com/rORrEtboLt/MyFiles" rel="noopener">
         <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.71 1.26 3.37.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.8 1.19 1.83 1.19 3.09 0 4.42-2.7 5.4-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5z"/></svg>
         <span class="hide-sm">GitHub</span>
@@ -242,6 +244,7 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: cent
         <ul class="chips" aria-label="Highlights">
           <li>Works offline</li><li>Text read on your phone</li><li>QR or handwritten labels</li><li>PDF of every document</li><li>Your own server, optional</li>
         </ul>
+        <p class="facts">Free, offline, no account needed. Sponsored by <a href="https://treantlabs.com" target="_blank" rel="noopener">Treant Labs</a> · <a href="https://razorpay.me/@treant" target="_blank" rel="noopener">Donate</a></p>
       </div>
       <div class="phones" aria-hidden="true">
         <div class="phone a"><img src="img/home.webp" alt="" loading="eager" width="420" height="749"></div>
@@ -559,7 +562,10 @@ npm test                  <span class="c"># optional: integration tests against 
     <details><summary>Which languages are recognised?</summary><div>On iPhone, Vision picks the language automatically from those it supports. The Android build uses ML Kit's Latin-script model. Search works on any text the phone recognises.</div></details>
     <details><summary>What happens if I edit the same document on two phones while offline?</summary><div>When both sync, the most recent edit to each item wins. Files with the same number merge into one. Deletions sync to every device.</div></details>
     <details><summary>What if I sign out?</summary><div>Your documents stay on the phone. Be careful signing in to a <em>different</em> account afterwards: the documents already on the phone will be uploaded into that account.</div></details>
-    <details><summary>Is it in the App Store / Play Store?</summary><div>Not yet. For now you build it yourself; see <a href="#install" data-tab-link="install">Install</a>.</div></details>
+    <details><summary>Is it in the App Store / Play Store?</summary><div>Coming soon, published by Treant Labs. Until then you can build it yourself; see <a href="#install" data-tab-link="install">Install</a>.</div></details>
+    <details><summary>How do I back up, or move to a new phone?</summary><div>Settings → <strong>Backup &amp; restore</strong>. Choose a passphrase and MyFiles writes one encrypted file with all your files, documents, text and scans, then opens the share sheet so you can send it to yourself by mail, WhatsApp, Google Drive or Dropbox. On the new phone, open the same screen and choose the file, or on iPhone just tap it in Mail or WhatsApp, and enter the passphrase. Without the passphrase nobody can open the backup, not even us.</div></details>
+    <details><summary>How is it funded?</summary><div>MyFiles is sponsored by <a href="https://treantlabs.com" target="_blank" rel="noopener">Treant Labs</a>. It stays free; if it helps you, you can <a href="https://razorpay.me/@treant" target="_blank" rel="noopener">donate via Razorpay</a> (UPI, cards, netbanking).</div></details>
+    <details><summary>How do I delete my account?</summary><div>In the app, open Settings and tap <strong>Delete account</strong> twice. That removes the account and every scan stored on the server; the documents on your phone stay. Or email <a href="mailto:hello@treantlabs.com">hello@treantlabs.com</a>. See the <a href="https://treantlabs.com/privacy.html">privacy policy</a>.</div></details>
     <details><summary>What is it built with?</summary><div>The phone app is written in C on <strong>SDL3</strong>, with SQLite (FTS5) for storage and search, cJSON, and a QR code generator. Scanning and text reading use Apple VisionKit/Vision on iPhone and Google ML Kit on Android. The server uses Node.js, Hapi and PostgreSQL.</div></details>
 
     <h2 style="margin-top:56px">Community</h2>
@@ -575,8 +581,8 @@ npm test                  <span class="c"># optional: integration tests against 
 
 <footer>
   <div class="wrap">
-    <span>MyFiles · offline first, cloud if you want it.</span>
-    <span><a href="https://github.com/rORrEtboLt/MyFiles">GitHub</a> · <a href="https://github.com/rORrEtboLt/MyFiles/issues">Issues</a> · Fonts: Noto Sans (SIL OFL)</span>
+    <span>MyFiles · offline first, cloud if you want it. Sponsored by <a href="https://treantlabs.com" target="_blank" rel="noopener">Treant Labs</a> · <a href="https://razorpay.me/@treant" target="_blank" rel="noopener">Donate</a></span>
+    <span><a href="https://treantlabs.com/privacy.html">Privacy</a> · <a href="https://github.com/rORrEtboLt/MyFiles">GitHub</a> · <a href="https://github.com/rORrEtboLt/MyFiles/issues">Issues</a> · Fonts: Noto Sans (SIL OFL)</span>
   </div>
 </footer>
 

@@ -3,20 +3,28 @@ plugins {
     id "org.jetbrains.kotlin.android"
 }
 
+// Release signing: copy keystore.properties.example to keystore.properties (never commit either the
+// .properties file or the keystore). Without it, release builds are unsigned.
+def keystoreProps = new Properties()
+def keystoreFile = rootProject.file("keystore.properties")
+if (keystoreFile.exists()) keystoreFile.withInputStream { keystoreProps.load(it) }
+
 android {
-    namespace "com.example.myfiles"
-    compileSdk 35
+    namespace "com.treantlabs.myfiles"
+    compileSdk 36
     ndkVersion "27.2.12479018"
 
     defaultConfig {
-        applicationId "com.example.myfiles"
+        applicationId "com.treantlabs.myfiles"
         minSdk 24 // ML Kit document scanner requirement
-        targetSdk 35
+        targetSdk 36 // Google Play: new apps must target the latest year's API level
+        // Bump versionCode for every Play upload; keep versionName in step with project() in CMakeLists.txt.
         versionCode 1
-        versionName "0.1.0"
+        versionName "1.0.0"
         ndk { abiFilters "arm64-v8a", "x86_64" }
         externalNativeBuild {
-            cmake { arguments "-DMYFILES_TESTS=OFF", "-DANDROID_STL=c++_static" }
+            // Flexible page sizes: Play requires 16 KB page support for native code (NDK 27 needs the flag).
+            cmake { arguments "-DMYFILES_TESTS=OFF", "-DANDROID_STL=c++_static", "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON" }
         }
     }
     externalNativeBuild {
@@ -37,8 +45,22 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+    signingConfigs {
+        release {
+            if (keystoreProps["storeFile"]) {
+                storeFile rootProject.file(keystoreProps["storeFile"])
+                storePassword keystoreProps["storePassword"]
+                keyAlias keystoreProps["keyAlias"]
+                keyPassword keystoreProps["keyPassword"]
+            }
+        }
+    }
     buildTypes {
-        release { minifyEnabled false }
+        release {
+            minifyEnabled false
+            if (keystoreProps["storeFile"]) signingConfig signingConfigs.release
+            ndk { debugSymbolLevel "SYMBOL_TABLE" } // native crash symbols for Play Console
+        }
     }
 }
 

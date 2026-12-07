@@ -37,14 +37,17 @@ typedef struct {
     char error[256];
 } LabelResult;
 
-void platform_init(SDL_Window *window, const char *tmp_dir, Uint32 scan_event, Uint32 label_event);
+/* pick_event: platform_pick_file's result, data1 = SDL_malloc'd path of a readable copy, or NULL if cancelled. */
+void platform_init(SDL_Window *window, const char *tmp_dir, Uint32 scan_event, Uint32 label_event, Uint32 pick_event);
 
 /* Photograph one or more pages of a document; OCR every page. */
 void platform_scan_document(void);
 /* Identify an envelope: read its QR label, or recognise a handwritten file number. */
 void platform_scan_label(void);
-/* Share sheet for a file (lets the user print a label via AirPrint / Android print services). */
+/* Share sheet for a file: print a label, send a PDF or a backup by mail, WhatsApp, Drive, Dropbox... */
 void platform_share_file(const char *path, const char *mime);
+/* Let the user choose a file (a backup to restore) from Files, Drive, Downloads... */
+void platform_pick_file(void);
 
 /* Where bundled fonts live ("fonts/" inside the APK on Android). */
 const char *platform_font_dir(void);

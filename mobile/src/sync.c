@@ -20,6 +20,7 @@ struct SyncEngine {
     bool want_auth;
     char auth_url[512], auth_email[256], auth_password[256];
     bool auth_create;
+    bool want_delete;
 
     SyncState state;
     char message[256];
@@ -519,13 +520,72 @@ static SyncState run_auth(SyncEngine *s, const char *url, const char *email, con
     return out;
 }
 
+/* Deletes the account on the server. The documents stay on this phone, marked as not yet uploaded, so
+ * signing in to another account later sends them there. Images that only lived on the server are gone. */
+static SyncState run_delete_account(SyncEngine *s)
+{
+    Run r = {.s = s};
+    if (sqlite3_open(s->db_path, &r.db) != SQLITE_OK) {
+        set_status(s, SYNC_ERROR, "Cannot open local database");
+        sqlite3_close(r.db);
+        return SYNC_ERROR;
+    }
+    sqlite3_busy_timeout(r.db, 10000);
+    meta_get(r.db, "server_url", r.base, sizeof r.base);
+    meta_get(r.db, "token", r.token, sizeof r.token);
+    SyncState out;
+    if (!r.base[0] || !r.token[0]) {
+        set_status(s, SYNC_SIGNED_OUT, "Not signed in");
+        out = SYNC_SIGNED_OUT;
+        goto done;
+    }
+    set_status(s, SYNC_RUNNING, "Deleting account...");
+    HttpResponse res;
+    ReqResult rr = request(&r, "DELETE", "/api/account", NULL, NULL, 0, &res);
+    SDL_free(res.body);
+    if (rr == REQ_OFFLINE) {
+        set_status(s, SYNC_OFFLINE, "Cannot reach %s - account not deleted", r.base);
+        out = SYNC_OFFLINE;
+    } else if (rr == REQ_UNAUTHORIZED) {
+        set_status(s, SYNC_AUTH_FAILED, "Session expired - sign in again, then delete the account");
+        out = SYNC_AUTH_FAILED;
+    } else if (rr != REQ_OK) {
+        set_status(s, SYNC_ERROR, "Account not deleted (HTTP %d) - try again", res.status);
+        out = SYNC_ERROR;
+    } else {
+        sqlite3_exec(r.db,
+                     "BEGIN;"
+                     "UPDATE folders SET dirty = 1; UPDATE documents SET dirty = 1;"
+                     "UPDATE pages SET dirty = 1, has_image = 0;"
+                     "COMMIT;",
+                     NULL, NULL, NULL);
+        db_meta_set(r.db, "token", "");
+        db_meta_set(r.db, "email", "");
+        db_meta_set(r.db, "cursor", "0");
+        set_status(s, SYNC_SIGNED_OUT, "Account deleted. Your documents are still on this phone.");
+        out = SYNC_SIGNED_OUT;
+    }
+done:
+    sqlite3_close(r.db);
+    return out;
+}
+
 static int SDLCALL worker(void *data)
 {
     SyncEngine *s = data;
     SDL_LockMutex(s->lock);
     for (;;) {
-        while (!s->quit && !s->want_sync && !s->want_auth) SDL_WaitCondition(s->wake, s->lock);
+        while (!s->quit && !s->want_sync && !s->want_auth && !s->want_delete) SDL_WaitCondition(s->wake, s->lock);
         if (s->quit) break;
+
+        if (s->want_delete) {
+            s->want_delete = false;
+            s->want_sync = false;
+            SDL_UnlockMutex(s->lock);
+            run_delete_account(s);
+            SDL_LockMutex(s->lock);
+            continue;
+        }
 
         if (s->want_auth) {
             char url[512], email[256], password[256];
@@ -604,6 +664,16 @@ void sync_sign_in(SyncEngine *s, const char *server_url, const char *email, cons
     s->want_auth = true;
     s->state = SYNC_RUNNING;
     SDL_strlcpy(s->message, create_account ? "Creating account..." : "Signing in...", sizeof s->message);
+    SDL_SignalCondition(s->wake);
+    SDL_UnlockMutex(s->lock);
+}
+
+void sync_delete_account(SyncEngine *s)
+{
+    SDL_LockMutex(s->lock);
+    s->want_delete = true;
+    s->state = SYNC_RUNNING;
+    SDL_strlcpy(s->message, "Deleting account...", sizeof s->message);
     SDL_SignalCondition(s->wake);
     SDL_UnlockMutex(s->lock);
 }

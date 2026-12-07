@@ -1,4 +1,4 @@
-package com.example.myfiles
+package com.treantlabs.myfiles
 
 import android.app.Activity
 import android.app.AlertDialog
@@ -39,6 +39,12 @@ class MyFilesActivity : SDLActivity() {
     @Deprecated("Activity result API is not available on SDLActivity (a plain Activity)")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_PICK_FILE) {
+            val uri = data?.data
+            if (resultCode != Activity.RESULT_OK || uri == null) nativePickDone(null)
+            else thread(name = "pick") { nativePickDone(copyPicked(uri)) }
+            return
+        }
         if (requestCode != REQ_SCAN_DOCUMENT && requestCode != REQ_SCAN_LABEL) return
         val label = requestCode == REQ_SCAN_LABEL
         if (resultCode != Activity.RESULT_OK) {
@@ -85,6 +91,15 @@ class MyFilesActivity : SDLActivity() {
         }
     }
 
+    /** Copies a picked document (Drive, Downloads, WhatsApp...) into tmp/ so C can read it as a file. */
+    private fun copyPicked(uri: Uri): String? = try {
+        val out = File(tmpDir, "picked-${System.nanoTime()}.restore")
+        contentResolver.openInputStream(uri)!!.use { input -> FileOutputStream(out).use { input.copyTo(it) } }
+        out.path
+    } catch (e: Exception) {
+        null
+    }
+
     private fun ocr(image: InputImage): String {
         val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
         return try {
@@ -120,6 +135,7 @@ class MyFilesActivity : SDLActivity() {
     companion object {
         private const val REQ_SCAN_DOCUMENT = 4101
         private const val REQ_SCAN_LABEL = 4102
+        private const val REQ_PICK_FILE = 4103
         private var tmpDir: String = ""
 
         private val activity: MyFilesActivity get() = mSingleton as MyFilesActivity
@@ -146,16 +162,28 @@ class MyFilesActivity : SDLActivity() {
             }
         }
 
+        @JvmStatic fun pickFile() {
+            val a = activity
+            a.runOnUiThread {
+                val open = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*" // backups sent through mail or WhatsApp may have lost their type
+                }
+                @Suppress("DEPRECATION")
+                a.startActivityForResult(open, REQ_PICK_FILE)
+            }
+        }
+
         @JvmStatic fun shareFile(path: String, mime: String) {
             val a = activity
             a.runOnUiThread {
-                val uri = FileProvider.getUriForFile(a, "com.example.myfiles.files", File(path))
+                val uri = FileProvider.getUriForFile(a, "com.treantlabs.myfiles.files", File(path))
                 val send = Intent(Intent.ACTION_SEND).apply {
                     type = mime
                     putExtra(Intent.EXTRA_STREAM, uri)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
-                a.startActivity(Intent.createChooser(send, "Share or print label"))
+                a.startActivity(Intent.createChooser(send, "Share"))
             }
         }
 
